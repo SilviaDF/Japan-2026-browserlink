@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#005f9e">
-    <meta name="app-build" content="2026-11-26-v105-stability">
+    <meta name="app-build" content="2026-12-19-v106-chest-unlocked">
     <meta name="description" content="Diario di viaggio interattivo per il Giappone: itinerario, hotel, mappe, tè a Uji, checklist e spese.">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -8826,7 +8826,7 @@ function App() {
          R('div',{className:'trip-atlas-right-foot'},R('button',{onClick:resetCurrent},'↺ Ripristina giornata'),R('span',{className:'v31-day-count'},cloudInfo.connected?'☁️ Sync collegata':'💾 Salvato qui · Sync non collegata')),
          R('p',{className:'trip-atlas-panelnote'},'Itinerario unico per voi due · prenotazioni fisse protette. Il tratteggio sulla mappa indica l’ordine, non un tragitto stradale calcolato.'));
         return R('div',{className:'trip-atlas-wrapper'},
-         idx===18&&(editorAccess||japanNowDate==='2026-12-18')&&R('div',{className:'trip-atlas-panelhead'},R('span',null,'Narita · 19:30'),departureChest(idx)),
+         idx===18&&(editorAccess||japanNowDate>='2026-12-18')&&R('div',{className:'trip-atlas-panelhead'},R('span',null,'Narita · 19:30'),departureChest(idx)),
          R('nav',{className:'trip-atlas-mobile-tabs','aria-label':'Vista del Planner'},[['plan','🗓️ Itinerario'],['map','🗺️ Mappa'],['explore','✨ Esplora']].map(([id,label])=>R('button',{key:id,type:'button',className:atlasMobilePane===id?'active':'','aria-pressed':atlasMobilePane===id,onClick:()=>setAtlasMobilePane(id)},label))),
          R('div',{className:'trip-atlas-columns'},sidebar,mapview,right));
     };
@@ -9127,7 +9127,7 @@ return R('div',{className:'favourites-backdrop',onClick:()=>setFavouritesOpen(fa
     };
     // Daily console: current Japanese date, trip preview and single-day essentials.
     function departureChest(idx){
-      if(idx!==18||(!editorAccess&&japanNowDate!=='2026-12-18'))return null;
+      if(idx!==18||(!editorAccess&&japanNowDate<'2026-12-18'))return null;
       return React.createElement('button',{className:'s96chest',type:'button','aria-label':'Apri lo scrigno',onClick:()=>setPostcardMode('reveal')},React.createElement(ChestIcon));
     }
     const renderTodayTab = () => {
@@ -9713,7 +9713,7 @@ return R('div',{className:'favourites-backdrop',onClick:()=>setFavouritesOpen(fa
             " ",
             toastMsg)),
         editorAccess&&!postcardMode&&!cloudPanelOpen&&React.createElement('button',{className:'s96return',onClick:()=>setPostcardMode('editor')},'Prepara la cartolina'),
-        postcardMode&&!cloudPanelOpen&&(postcardMode==='editor'?editorAccess:(editorAccess||japanNowDate==='2026-12-18'))&&React.createElement(Postcard96,{key:postcardMode,editor:postcardMode==='editor',connected:cloudInfo.connected,close:()=>setPostcardMode(''),connect:()=>setCloudPanelOpen(true)}),
+        postcardMode&&!cloudPanelOpen&&(postcardMode==='editor'?editorAccess:(editorAccess||japanNowDate>='2026-12-18'))&&React.createElement(Postcard96,{key:postcardMode,editor:postcardMode==='editor',connected:cloudInfo.connected,close:()=>setPostcardMode(''),connect:()=>setCloudPanelOpen(true)}),
         favouritesOpen && renderFavouritesModal(),
         renderDayPicker(),
         geoChoices && React.createElement('div',{className:'v31-modal-shade',onClick:()=>setGeoChoices(null)},React.createElement('section',{className:'v31-day-picker',role:'dialog','aria-modal':true,'aria-label':'Scegli il pin trovato',onClick:e=>e.stopPropagation()},
