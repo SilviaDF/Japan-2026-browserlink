@@ -3363,8 +3363,26 @@ const writeJapanStore = (key, value) => {
     try {
         window.localStorage.setItem(key, JSON.stringify(value));
         if (window.Japan22Cloud) window.Japan22Cloud.onLocalValue(key, value);
+        return true;
     }
-    catch (error) { }
+    catch (error) {
+        // Discovery photos can exhaust browser localStorage. Preserve every text
+        // entry first; cloud sync keeps its separate encrypted photo documents.
+        if (key === 'japan2026:previewNotes' && Array.isArray(value)) {
+            try {
+                const textOnly = value.map(({ photo, ...entry }) => entry);
+                window.localStorage.setItem(key, JSON.stringify(textOnly));
+                if (window.Japan22Cloud) window.Japan22Cloud.onLocalValue(key, value);
+                console.warn('Discovery Archive: local storage quota reached; saved entries without local photo copies.');
+                return false;
+            } catch (fallbackError) {
+                console.error('Discovery Archive could not be saved locally:', fallbackError);
+                return false;
+            }
+        }
+        console.error('Could not save app data locally:', key, error);
+        return false;
+    }
 };
 const PACKING_CATEGORIES=['Documenti','Tecnologia','Extra'];
 const V107_GIFT_OLD_IDS=['pack-gift-friends','pack-gift-uk','pack-gift-latte','pack-gift-wrap'];
@@ -10194,7 +10212,7 @@ return R('div',{className:'favourites-backdrop',onClick:()=>setFavouritesOpen(fa
                                 React.createElement("h4", null, journalKind === 'tea' ? 'Degustazione' : journalKind === 'denim' ? 'Scheda del denim' : journalKind === 'science' ? 'Osservazione scientifica' : journalKind === 'gaming' ? 'Videogiochi e collezionismo' : journalKind === 'food' ? 'Cibo e ristoranti' : journalKind === 'places' ? 'Luogo da visitare' : journalKind === 'gadgets' ? 'Gadget e accessori' : journalKind === 'other' ? 'Altra scoperta' : 'Negozio da ricordare'),
                                 React.createElement("p", null, journalKind === 'tea' ? 'Varietà, infusione e aromi.' : journalKind === 'denim' ? 'Modello, tessuto e vestibilità.' : journalKind === 'science' ? 'Idee e approfondimenti.' : journalKind === 'gaming' ? 'Collezioni, giochi e soundtrack.' : journalKind === 'food' ? 'Piatti, sapori e prezzi.' : journalKind === 'places' ? 'Atmosfera, percorso e dettagli.' : journalKind === 'gadgets' ? 'Versioni, prezzi e specifiche.' : journalKind === 'other' ? 'Un ricordo, un’idea o una scoperta fuori categoria.' : 'Indirizzi, reparti e acquisti da ricordare.')),
                             React.createElement("form", { onSubmit: e => { e.preventDefault(); if (!(journalForm.name || '').trim())
-                                    return; const entry = { ...journalForm, kind: journalKind, id: journalEditing || 'archive-' + Date.now(), name: journalForm.name.trim(), place: (journalForm.place || '').trim(), score: Number(journalForm.score) || 4 }; setPreviewNotes(prev => journalEditing ? prev.map(x => x.id === journalEditing ? entry : x) : [entry, ...prev]); setJournalEditing(null); setJournalForm({ kind: journalKind, date: japanLocalISO(), score: 4, umami: 3, roast: 3 }); setArchiveEditorOpen(false); showToast('Scheda salvata nell’archivio.'); } },
+                                    return; const entry = { ...journalForm, kind: journalKind, id: journalEditing || 'archive-' + Date.now(), name: journalForm.name.trim(), place: (journalForm.place || '').trim(), score: Number(journalForm.score) || 4 }; const current = readJapanStore('japan2026:previewNotes', []); const next = journalEditing ? current.map(x => x.id === journalEditing ? entry : x) : [entry, ...current]; const storedOk = writeJapanStore('japan2026:previewNotes', next); setPreviewNotes(next); setJournalEditing(null); setJournalForm({ kind: journalKind, date: japanLocalISO(), score: 4, umami: 3, roast: 3 }); setArchiveEditorOpen(false); showToast(storedOk ? 'Scheda salvata nell’archivio.' : 'Scheda salvata, ma per spazio insufficiente le copie locali delle foto sono state escluse.'); } },
                                 React.createElement("div", { className: "archive-form-row" },
                                     React.createElement("label", null,
                                         "Nome / scoperta",
