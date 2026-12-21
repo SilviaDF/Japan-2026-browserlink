@@ -3359,7 +3359,24 @@ const readJapanStore = (key, fallback) => {
         return fallback;
     }
 };
+// V112: photos are mirrored in IndexedDB (far larger quota than localStorage).
+const JapanPhotoIDB = (() => {
+    const open = () => new Promise((res, rej) => { try { const r = indexedDB.open('japan2026-photos', 1); r.onupgradeneeded = () => r.result.createObjectStore('p'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); } catch (e) { rej(e); } });
+    const seen = new Map();
+    return {
+        mirror(list) {
+            if (!Array.isArray(list)) return;
+            const todo = list.filter(n => n && n.id && typeof n.photo === 'string' && n.photo.length > 100 && seen.get(String(n.id)) !== n.photo.length + n.photo.slice(-24));
+            if (!todo.length) return;
+            open().then(db => { const tx = db.transaction('p', 'readwrite'); const st = tx.objectStore('p'); todo.forEach(n => { st.put(n.photo, String(n.id)); seen.set(String(n.id), n.photo.length + n.photo.slice(-24)); }); }).catch(() => {});
+        },
+        all() {
+            return open().then(db => new Promise(res => { const out = {}; const rq = db.transaction('p').objectStore('p').openCursor(); rq.onsuccess = () => { const c = rq.result; if (c) { out[c.key] = c.value; c.continue(); } else res(out); }; rq.onerror = () => res({}); })).catch(() => ({}));
+        }
+    };
+})();
 const writeJapanStore = (key, value) => {
+    if (key === 'japan2026:previewNotes') JapanPhotoIDB.mirror(value);
     try {
         window.localStorage.setItem(key, JSON.stringify(value));
         if (window.Japan22Cloud) window.Japan22Cloud.onLocalValue(key, value);
@@ -5497,17 +5514,12 @@ const Japan22Cloud = (() => {
                 if(photoLocalFingerprints.get(id)===fingerprint)continue;
                 const previous=ready?lastSeen[id]:stored('syncedFingerprints',{})[id];
                 photoLocalFingerprints.set(id,fingerprint);
-                if(fingerprint===previous || (!photo && previous===undefined))continue;
+                if(!photo || fingerprint===previous)continue; // V112: a missing local photo is never treated as a deletion.
                 // Only queue a photo write if the image actually changed or was removed.
                 dirty.set(id,{value:photo,summary:photo?'Archivio · fotografia aggiornata':'Archivio · fotografia rimossa',silentActivity:archiveMetadataChanged});
                 if(ready)lastSeen[id]=fingerprint;
             }
-            for(const [id,fp] of photoLocalFingerprints){
-                if(!isPhotoDocId(id)||currentIds.has(id)||fp===stringify(null))continue;
-                dirty.set(id,{value:null,summary:'Archivio · fotografia rimossa',silentActivity:archiveMetadataChanged});
-                photoLocalFingerprints.set(id,stringify(null));
-                if(ready)lastSeen[id]=stringify(null);
-            }
+            // V112: removed the loop that overwrote cloud photos with null when a card/photo was absent locally.
         }
         if(dirty.size){storePending();emit({stage:ready?(navigator.onLine?'syncing':'offline'):'offline',label:ready?(navigator.onLine?'Modifiche in attesa':'Offline · modifiche locali'):'Modifiche salvate in attesa di riconnessione',pending:dirty.size});
             if(ready){clearTimeout(sendTimer);sendTimer=setTimeout(flushWrites,850);}}
@@ -5519,15 +5531,15 @@ const Japan22Cloud = (() => {
         lastSeen[id]=fp;lastValues.set(id,value);rememberSynced(id,value);
         if(isPhotoDocId(id)){
             const entryId=id.slice(PHOTO_PREFIX.length);
-            const entryIds=[entryId, entryId.replace(/^archive-/,''), entryId.startsWith('archive-')?'photo_'+entryId:null].filter(Boolean);
             const photo=(typeof value==='string' && /^data:image\/(?:jpeg|png|webp);base64,/.test(value))?value:null;
+            if(!photo)return; // V112: ignore emptied photo documents; never erase a local photo because of them.
             remotePhotos.set(entryId,photo); // Document may arrive before its archive entry.
             photoLocalFingerprints.set(id,stringify(photo));
             const list=readJapanStore(STORE_PREFIX+'previewNotes',[]);
-            if(Array.isArray(list)&&list.some(n=>entryIds.includes(String(n.id)))){
-                const changed=list.some(n=>entryIds.includes(String(n.id)) && (n.photo||null)!==photo);
+            if(Array.isArray(list)&&list.some(n=>String(n.id)===entryId)){
+                const changed=list.some(n=>String(n.id)===entryId && (n.photo||null)!==photo);
                 if(changed){
-                    const next=list.map(n=>entryIds.includes(String(n.id))?(photo?{...n,photo}:({...n,photo:undefined})):n);
+                    const next=list.map(n=>String(n.id)===entryId?(photo?{...n,photo}:({...n,photo:undefined})):n);
                     suppressPhotoQueue=true;
                     try{writeJapanStore(STORE_PREFIX+'previewNotes',next);}
                     finally{suppressPhotoQueue=false;}
@@ -5558,9 +5570,7 @@ const Japan22Cloud = (() => {
             const photos=new Map((Array.isArray(local)?local:[]).filter(n=>n.photo).map(n=>[String(n.id),n.photo]));
             merged=value.map(n=>{
                 const key=String(n.id);
-                const photoKeys=[key, key.replace(/^archive-/,''), key.startsWith('archive-')?'photo_'+key:null].filter(Boolean);
-                const photoKey=photoKeys.find(candidate=>remotePhotos.has(candidate));
-                if(photoKey) return remotePhotos.get(photoKey)?{...n,photo:remotePhotos.get(photoKey)}:{...n,photo:undefined};
+                if(remotePhotos.has(key)) return remotePhotos.get(key)?{...n,photo:remotePhotos.get(key)}:{...n,photo:undefined};
                 return photos.has(key)?{...n,photo:photos.get(key)}:n;
             });
         }
@@ -5755,7 +5765,7 @@ try{writeJapanStore(STORE_PREFIX+id,merged);}
             // Load durable unsent changes BEFORE reading remote state: never overwrite offline edits.
             const storedPending=stored('pendingTrip','')===parsed.code ? stored('pending',{}) : {};
             if(!isNew)for(const [id,v] of Object.entries(storedPending||{}))
-                if(SHARED_KEYS.includes(id)||/^route_(?:[0-9]|1[0-8])$/.test(id)||isPhotoDocId(id))dirty.set(id,{value:v,silentActivity:true});
+                if((SHARED_KEYS.includes(id)||/^route_(?:[0-9]|1[0-8])$/.test(id)||isPhotoDocId(id)) && !(isPhotoDocId(id)&&(v===null||v===undefined)))dirty.set(id,{value:v,silentActivity:true});
             // Keep already-saved images in memory before applying the remote archive metadata.
             const preConnectPhotos=new Map();
             const oldArchive=readJapanStore(STORE_PREFIX+'previewNotes',[]);
@@ -5783,7 +5793,7 @@ try{writeJapanStore(STORE_PREFIX+id,merged);}
             const actualIds=new Set((Array.isArray(sharedArchive)?sharedArchive:[]).map(n=>String(n.id)));
             for(const [entryId,photo] of preConnectPhotos){
                 const id=photoDocId(entryId);
-                if(!actualIds.has(entryId)||existingPhotoIds.has(id)||dirty.has(id))continue;
+                if(!actualIds.has(entryId)||remotePhotos.get(entryId)||dirty.has(id))continue;
                 dirty.set(id,{value:photo,summary:'Archivio · fotografia condivisa',silentActivity:true});
             }
             unsubscribe=docRef.collection('entries').onSnapshot(s=>{
@@ -7113,6 +7123,29 @@ function App() {
     const [questActive, setQuestActive] = React.useState(0);
     const [questProgress, setQuestProgress] = React.useState(() => readJapanStore('japan2026:adventure', {}));
     const [previewNotes, setPreviewNotes] = React.useState(() => readJapanStore('japan2026:previewNotes', []));
+    const [archiveLightbox, setArchiveLightbox] = React.useState(null);
+    // V112: re-attach photos kept in IndexedDB to cards that lost their local copy (never touches the cloud with empty data).
+    React.useEffect(() => { JapanPhotoIDB.all().then(map => { if (!map || !Object.keys(map).length) return; setPreviewNotes(prev => { if (!Array.isArray(prev)) return prev; let changed = false; const next = prev.map(n => { if (n && !n.photo && map[String(n.id)]) { changed = true; return { ...n, photo: map[String(n.id)] }; } return n; }); return changed ? next : prev; }); }); }, []);
+    const saveArchivePhoto = async (src, name) => {
+        const base = (name || 'foto').replace(/[^\w\- ]+/g, '_').slice(0, 60) || 'foto';
+        try {
+            const blob = await (await fetch(src)).blob();
+            const file = new File([blob], base + '.jpg', { type: blob.type || 'image/jpeg' });
+            if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: base }); return; }
+            const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = base + '.jpg'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000);
+        } catch (e) { if (e && e.name === 'AbortError') return; showToast('Salvataggio non riuscito: tieni premuta la foto ingrandita per salvarla.'); }
+    };
+    const restoreArchivePhotos = async (file) => {
+        if (!file) return;
+        try {
+            const parsed = JSON.parse(await file.text());
+            const list = Array.isArray(parsed) ? parsed : (parsed && parsed.data && parsed.data.previewNotes) || [];
+            const map = new Map(list.filter(n => n && n.id && typeof n.photo === 'string' && /^data:image\/(?:jpeg|png|webp);base64,/.test(n.photo)).map(n => [String(n.id), n.photo]));
+            let restored = 0;
+            setPreviewNotes(prev => prev.map(n => { if (n && !n.photo && map.has(String(n.id))) { restored++; return { ...n, photo: map.get(String(n.id)) }; } return n; }));
+            setTimeout(() => showToast(restored ? ('Foto ripristinate: ' + restored + '. Si sincronizzano con il cloud.') : 'Nessuna foto da ripristinare in questo file.'), 300);
+        } catch (e) { showToast('File non valido: scegli la copia locale .json.'); }
+    };
     const [journalKind, setJournalKind] = React.useState('tea');
     const [journalEditing, setJournalEditing] = React.useState(null);
     const [archiveEditorOpen, setArchiveEditorOpen] = React.useState(false);
@@ -10394,12 +10427,11 @@ return R('div',{className:'favourites-backdrop',onClick:()=>setFavouritesOpen(fa
                         React.createElement("div", { className: "archive-cards" }, previewNotes.filter(n => (!journalFavorites || n.starred) && ([n.name || n.title, n.place, n.note].join(' ').toLocaleLowerCase().includes(journalSearch.trim().toLocaleLowerCase()))).map(n => React.createElement("article", { key: n.id, className: "archive-entry" },
                             React.createElement("div", { className: "archive-entry-photo" },
   n.photo
-    ? React.createElement("a", {
-        href: n.photo,
-        target: "_blank",
-        rel: "noopener noreferrer",
-        download: (n.name || n.title || "foto") + ".jpg",
-        title: "Apri o scarica la foto"
+    ? React.createElement("button", {
+        type: "button",
+        style: { border: 0, padding: 0, background: 'none', width: '100%', height: '100%', cursor: 'zoom-in' },
+        onClick: () => setArchiveLightbox({ src: n.photo, name: n.name || n.title || 'foto' }),
+        title: "Ingrandisci o salva la foto"
       },
       React.createElement("img", {
         src: n.photo,
@@ -10425,10 +10457,18 @@ return R('div',{className:'favourites-backdrop',onClick:()=>setFavouritesOpen(fa
                                     n.url && /^https:\/\//i.test(n.url) && React.createElement("a",{href:n.url,target:'_blank',rel:'noreferrer',className:'archive-map-link'},'↗ Sito'),
                                     React.createElement("button", { onClick: () => { setJournalKind(n.kind || 'tea'); setJournalEditing(n.id); setJournalForm({ ...n, date:n.date||'', kind: n.kind || 'tea' }); setArchiveEditorOpen(true); window.scrollTo && window.scrollTo({ top: document.querySelector('.archive-world')?.getBoundingClientRect().top + window.scrollY - 45, behavior: 'smooth' }); } }, "\u270E Modifica"),
                                     React.createElement("button", { onClick: () => { if(window.confirm('Eliminare definitivamente '+(n.name||'questa scoperta')+' dall’archivio condiviso?'))setPreviewNotes(prev => prev.filter(x => x.id !== n.id)); } }, "\u00D7 Elimina"))))))),
+                    archiveLightbox && React.createElement("div", { onClick: () => setArchiveLightbox(null), style: { position: 'fixed', inset: 0, zIndex: 99999, background: 'rgba(10,18,26,.92)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '14px', padding: '16px' } },
+                        React.createElement("img", { src: archiveLightbox.src, alt: archiveLightbox.name, style: { maxWidth: '100%', maxHeight: '78vh', borderRadius: '10px', objectFit: 'contain' }, onClick: e => e.stopPropagation() }),
+                        React.createElement("div", { style: { color: '#f9f0d9', fontWeight: 700, fontSize: '14px' }, onClick: e => e.stopPropagation() }, archiveLightbox.name),
+                        React.createElement("div", { style: { display: 'flex', gap: '10px' }, onClick: e => e.stopPropagation() },
+                            React.createElement("button", { style: { background: '#fff', color: '#294b66', borderRadius: '9px', padding: '10px 16px', fontWeight: 900 }, onClick: () => saveArchivePhoto(archiveLightbox.src, archiveLightbox.name) }, "⬇ Salva / condividi"),
+                            React.createElement("button", { style: { background: '#294b66', color: '#fff', borderRadius: '9px', padding: '10px 16px', fontWeight: 900, border: '1px solid #fff' }, onClick: () => setArchiveLightbox(null) }, "✕ Chiudi"))),
+                    React.createElement("label", { className: "archive-disclaimer", style: { display: 'block', cursor: 'pointer', fontWeight: 800, color: '#294b66' } }, "📥 Ripristina foto da una copia locale (.json)",
+                        React.createElement("input", { type: "file", accept: "application/json,.json", style: { display: 'none' }, onChange: e => { restoreArchivePhotos(e.target.files && e.target.files[0]); e.target.value = ''; } })),
                     React.createElement("p", { className: "archive-disclaimer" }, "📷 Con la sincronizzazione attiva, entrambi potete ritrovare le foto nel vostro archivio condiviso."))))));
 }
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-    navigator.serviceWorker.register('./sw.js').then(()=>navigator.serviceWorker.ready).then(reg=>{const warm=()=>{if(navigator.onLine&&navigator.connection?.saveData!==true)reg.active?.postMessage('warm-v111');};if(window.requestIdleCallback)requestIdleCallback(warm,{timeout:12000});else setTimeout(warm,8000);}).catch(() => { });
+    navigator.serviceWorker.register('./sw.js').then(()=>navigator.serviceWorker.ready).then(reg=>{const warm=()=>{if(navigator.onLine&&navigator.connection?.saveData!==true)reg.active?.postMessage('warm-v112');};if(window.requestIdleCallback)requestIdleCallback(warm,{timeout:12000});else setTimeout(warm,8000);}).catch(() => { });
 }
 const mount=document.getElementById('root');
 if(window.React && window.ReactDOM && location.hash!=='#offline'){
