@@ -3363,9 +3363,13 @@ const readJapanStore = (key, fallback) => {
 const JapanPhotoIDB = (() => {
     const open = () => new Promise((res, rej) => { try { const r = indexedDB.open('japan2026-photos', 1); r.onupgradeneeded = () => r.result.createObjectStore('p'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); } catch (e) { rej(e); } });
     const seen = new Map();
+    const mem = new Map(); // V114: in-memory copy of every photo seen, used to re-attach photos dropped by a sync round-trip
     return {
+        get(id) { return mem.get(String(id)) || null; },
+        forget(id) { mem.delete(String(id)); seen.delete(String(id)); open().then(db => { db.transaction('p', 'readwrite').objectStore('p').delete(String(id)); }).catch(() => {}); },
         mirror(list) {
             if (!Array.isArray(list)) return;
+            for (const n of list) if (n && n.id && typeof n.photo === 'string' && n.photo.length > 100) mem.set(String(n.id), n.photo);
             const todo = list.filter(n => n && n.id && typeof n.photo === 'string' && n.photo.length > 100 && seen.get(String(n.id)) !== n.photo.length + n.photo.slice(-24));
             if (!todo.length) return;
             open().then(db => { const tx = db.transaction('p', 'readwrite'); const st = tx.objectStore('p'); todo.forEach(n => { st.put(n.photo, String(n.id)); seen.set(String(n.id), n.photo.length + n.photo.slice(-24)); }); }).catch(() => {});
@@ -5571,7 +5575,7 @@ const Japan22Cloud = (() => {
             merged=value.map(n=>{
                 const key=String(n.id);
                 if(remotePhotos.has(key)) return remotePhotos.get(key)?{...n,photo:remotePhotos.get(key)}:{...n,photo:undefined};
-                return photos.has(key)?{...n,photo:photos.get(key)}:n;
+                return photos.has(key)?{...n,photo:photos.get(key)}:(JapanPhotoIDB.get(key)?{...n,photo:JapanPhotoIDB.get(key)}:n);
             });
         }
         if(id==='previewNotes'){
@@ -7129,7 +7133,11 @@ function App() {
     const setPreviewNotes = React.useCallback((fn) => setPreviewNotesRaw(prev => cleanArchiveNotes(typeof fn === 'function' ? fn(prev) : fn)), []);
     const [archiveLightbox, setArchiveLightbox] = React.useState(null);
     // V112: re-attach photos kept in IndexedDB to cards that lost their local copy (never touches the cloud with empty data).
-    React.useEffect(() => { JapanPhotoIDB.all().then(map => { if (!map || !Object.keys(map).length) return; setPreviewNotes(prev => { if (!Array.isArray(prev)) return prev; let changed = false; const next = prev.map(n => { if (n && !n.photo && map[String(n.id)]) { changed = true; return { ...n, photo: map[String(n.id)] }; } return n; }); return changed ? next : prev; }); }); }, []);
+    React.useEffect(() => { JapanPhotoIDB.all().then(map => { if (!map || !Object.keys(map).length) return; JapanPhotoIDB.mirror(Object.entries(map).map(([id, photo]) => ({ id, photo }))); setPreviewNotes(prev => { if (!Array.isArray(prev)) return prev; let changed = false; const next = prev.map(n => { if (n && !n.photo && map[String(n.id)]) { changed = true; return { ...n, photo: map[String(n.id)] }; } return n; }); return changed ? next : prev; }); }); }, []);
+    React.useEffect(() => {
+        if (!previewNotes.some(n => n && !n.photo && JapanPhotoIDB.get(n.id))) return;
+        setPreviewNotes(prev => prev.map(n => (n && !n.photo && JapanPhotoIDB.get(n.id)) ? { ...n, photo: JapanPhotoIDB.get(n.id) } : n));
+    }, [previewNotes]);
     const saveArchivePhoto = async (src, name) => {
         const base = (name || 'foto').replace(/[^\w\- ]+/g, '_').slice(0, 60) || 'foto';
         try {
@@ -10296,7 +10304,7 @@ return R('div',{className:'favourites-backdrop',onClick:()=>setFavouritesOpen(fa
                                 React.createElement("h4", null, journalKind === 'tea' ? 'Degustazione' : journalKind === 'denim' ? 'Scheda del denim' : journalKind === 'science' ? 'Osservazione scientifica' : journalKind === 'gaming' ? 'Videogiochi e collezionismo' : journalKind === 'food' ? 'Cibo e ristoranti' : journalKind === 'places' ? 'Luogo da visitare' : journalKind === 'gadgets' ? 'Gadget e accessori' : journalKind === 'other' ? 'Altra scoperta' : 'Negozio da ricordare'),
                                 React.createElement("p", null, journalKind === 'tea' ? 'Varietà, infusione e aromi.' : journalKind === 'denim' ? 'Modello, tessuto e vestibilità.' : journalKind === 'science' ? 'Idee e approfondimenti.' : journalKind === 'gaming' ? 'Collezioni, giochi e soundtrack.' : journalKind === 'food' ? 'Piatti, sapori e prezzi.' : journalKind === 'places' ? 'Atmosfera, percorso e dettagli.' : journalKind === 'gadgets' ? 'Versioni, prezzi e specifiche.' : journalKind === 'other' ? 'Un ricordo, un’idea o una scoperta fuori categoria.' : 'Indirizzi, reparti e acquisti da ricordare.')),
                             React.createElement("form", { onSubmit: e => { e.preventDefault(); if (!(journalForm.name || '').trim())
-                                    return; const entry = { ...journalForm, kind: journalKind, id: journalEditing || 'archive-' + Date.now(), name: journalForm.name.trim(), place: (journalForm.place || '').trim(), score: Number(journalForm.score) || 4 }; const current = readJapanStore('japan2026:previewNotes', []); const next = journalEditing ? current.map(x => x.id === journalEditing ? entry : x) : [entry, ...current]; const storedOk = writeJapanStore('japan2026:previewNotes', next); setPreviewNotes(next); setJournalEditing(null); setJournalForm({ kind: journalKind, date: japanLocalISO(), score: 4, umami: 3, roast: 3 }); setArchiveEditorOpen(false); showToast(storedOk ? 'Scheda salvata nell’archivio.' : 'Scheda salvata, ma per spazio insufficiente le copie locali delle foto sono state escluse.'); } },
+                                    return; const entry = { ...journalForm, kind: journalKind, id: journalEditing || 'archive-' + Date.now(), name: journalForm.name.trim(), place: (journalForm.place || '').trim(), score: Number(journalForm.score) || 4 }; if (!entry.photo) JapanPhotoIDB.forget(entry.id); const current = readJapanStore('japan2026:previewNotes', []); const next = journalEditing ? current.map(x => x.id === journalEditing ? entry : x) : [entry, ...current]; const storedOk = writeJapanStore('japan2026:previewNotes', next); setPreviewNotes(next); setJournalEditing(null); setJournalForm({ kind: journalKind, date: japanLocalISO(), score: 4, umami: 3, roast: 3 }); setArchiveEditorOpen(false); showToast(storedOk ? 'Scheda salvata nell’archivio.' : 'Scheda salvata, ma per spazio insufficiente le copie locali delle foto sono state escluse.'); } },
                                 React.createElement("div", { className: "archive-form-row" },
                                     React.createElement("label", null,
                                         "Nome / scoperta",
@@ -10477,12 +10485,12 @@ return R('div',{className:'favourites-backdrop',onClick:()=>setFavouritesOpen(fa
                         React.createElement("div", { style: { display: 'flex', gap: '10px' }, onClick: e => e.stopPropagation() },
                             React.createElement("button", { style: { background: '#fff', color: '#294b66', borderRadius: '9px', padding: '10px 16px', fontWeight: 900 }, onClick: () => saveArchivePhoto(archiveLightbox.src, archiveLightbox.name) }, "⬇ Salva / condividi"),
                             React.createElement("button", { style: { background: '#294b66', color: '#fff', borderRadius: '9px', padding: '10px 16px', fontWeight: 900, border: '1px solid #fff' }, onClick: () => setArchiveLightbox(null) }, "✕ Chiudi"))),
-                    React.createElement("label", { className: "archive-disclaimer", style: { display: 'block', cursor: 'pointer', fontWeight: 800, color: '#294b66' } }, "📥 Ripristina schede e foto da una copia locale (.json) · V113",
+                    React.createElement("label", { className: "archive-disclaimer", style: { display: 'block', cursor: 'pointer', fontWeight: 800, color: '#294b66' } }, "📥 Ripristina schede e foto da una copia locale (.json) · V114",
                         React.createElement("input", { type: "file", accept: "application/json,.json", style: { display: 'none' }, onChange: e => { restoreArchivePhotos(e.target.files && e.target.files[0]); e.target.value = ''; } })),
                     React.createElement("p", { className: "archive-disclaimer" }, "📷 Con la sincronizzazione attiva, entrambi potete ritrovare le foto nel vostro archivio condiviso."))))));
 }
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-    navigator.serviceWorker.register('./sw.js').then(()=>navigator.serviceWorker.ready).then(reg=>{const warm=()=>{if(navigator.onLine&&navigator.connection?.saveData!==true)reg.active?.postMessage('warm-v113');};if(window.requestIdleCallback)requestIdleCallback(warm,{timeout:12000});else setTimeout(warm,8000);}).catch(() => { });
+    navigator.serviceWorker.register('./sw.js').then(()=>navigator.serviceWorker.ready).then(reg=>{const warm=()=>{if(navigator.onLine&&navigator.connection?.saveData!==true)reg.active?.postMessage('warm-v114');};if(window.requestIdleCallback)requestIdleCallback(warm,{timeout:12000});else setTimeout(warm,8000);}).catch(() => { });
 }
 const mount=document.getElementById('root');
 if(window.React && window.ReactDOM && location.hash!=='#offline'){
