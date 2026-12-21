@@ -10477,7 +10477,7 @@ return R('div',{className:'favourites-backdrop',onClick:()=>setFavouritesOpen(fa
                         React.createElement("div", { style: { display: 'flex', gap: '10px' }, onClick: e => e.stopPropagation() },
                             React.createElement("button", { style: { background: '#fff', color: '#294b66', borderRadius: '9px', padding: '10px 16px', fontWeight: 900 }, onClick: () => saveArchivePhoto(archiveLightbox.src, archiveLightbox.name) }, "⬇ Salva / condividi"),
                             React.createElement("button", { style: { background: '#294b66', color: '#fff', borderRadius: '9px', padding: '10px 16px', fontWeight: 900, border: '1px solid #fff' }, onClick: () => setArchiveLightbox(null) }, "✕ Chiudi"))),
-                    React.createElement("label", { className: "archive-disclaimer", style: { display: 'block', cursor: 'pointer', fontWeight: 800, color: '#294b66' } }, "📥 Ripristina foto da una copia locale (.json)",
+                    React.createElement("label", { className: "archive-disclaimer", style: { display: 'block', cursor: 'pointer', fontWeight: 800, color: '#294b66' } }, "📥 Ripristina schede e foto da una copia locale (.json) · V113",
                         React.createElement("input", { type: "file", accept: "application/json,.json", style: { display: 'none' }, onChange: e => { restoreArchivePhotos(e.target.files && e.target.files[0]); e.target.value = ''; } })),
                     React.createElement("p", { className: "archive-disclaimer" }, "📷 Con la sincronizzazione attiva, entrambi potete ritrovare le foto nel vostro archivio condiviso."))))));
 }
