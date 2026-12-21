@@ -7122,7 +7122,11 @@ function App() {
     const [previewKind, setPreviewKind] = React.useState('quest');
     const [questActive, setQuestActive] = React.useState(0);
     const [questProgress, setQuestProgress] = React.useState(() => readJapanStore('japan2026:adventure', {}));
-    const [previewNotes, setPreviewNotes] = React.useState(() => readJapanStore('japan2026:previewNotes', []));
+    // V113: archive data is always sanitised, so one malformed card can never crash the whole app.
+    const cleanArchiveNotes = (v) => Array.isArray(v) ? v.filter(n => n && typeof n === 'object' && !Array.isArray(n)).map(n => { const sc = Number(n.score); return (Number.isFinite(sc) && sc >= 0 && sc <= 10) ? n : { ...n, score: 4 }; }) : [];
+    const [previewNotesRaw, setPreviewNotesRaw] = React.useState(() => cleanArchiveNotes(readJapanStore('japan2026:previewNotes', [])));
+    const previewNotes = previewNotesRaw;
+    const setPreviewNotes = React.useCallback((fn) => setPreviewNotesRaw(prev => cleanArchiveNotes(typeof fn === 'function' ? fn(prev) : fn)), []);
     const [archiveLightbox, setArchiveLightbox] = React.useState(null);
     // V112: re-attach photos kept in IndexedDB to cards that lost their local copy (never touches the cloud with empty data).
     React.useEffect(() => { JapanPhotoIDB.all().then(map => { if (!map || !Object.keys(map).length) return; setPreviewNotes(prev => { if (!Array.isArray(prev)) return prev; let changed = false; const next = prev.map(n => { if (n && !n.photo && map[String(n.id)]) { changed = true; return { ...n, photo: map[String(n.id)] }; } return n; }); return changed ? next : prev; }); }); }, []);
@@ -7141,9 +7145,19 @@ function App() {
             const parsed = JSON.parse(await file.text());
             const list = Array.isArray(parsed) ? parsed : (parsed && parsed.data && parsed.data.previewNotes) || [];
             const map = new Map(list.filter(n => n && n.id && typeof n.photo === 'string' && /^data:image\/(?:jpeg|png|webp);base64,/.test(n.photo)).map(n => [String(n.id), n.photo]));
-            let restored = 0;
-            setPreviewNotes(prev => prev.map(n => { if (n && !n.photo && map.has(String(n.id))) { restored++; return { ...n, photo: map.get(String(n.id)) }; } return n; }));
-            setTimeout(() => showToast(restored ? ('Foto ripristinate: ' + restored + '. Si sincronizzano con il cloud.') : 'Nessuna foto da ripristinare in questo file.'), 300);
+            const have = new Set(previewNotes.map(n => String(n.id)));
+            const restored = previewNotes.filter(n => n && !n.photo && map.has(String(n.id))).length;
+            const missing = list.filter(n => n && n.id && !have.has(String(n.id)));
+            const addMissing = missing.length > 0 && window.confirm('Nel file ci sono ' + missing.length + ' schede che qui mancano. Vuoi aggiungerle (con le loro foto)?');
+            setPreviewNotes(prev => {
+                const ids = new Set(prev.map(n => String(n.id)));
+                let next = prev.map(n => (n && !n.photo && map.has(String(n.id))) ? { ...n, photo: map.get(String(n.id)) } : n);
+                if (addMissing) next = [...next, ...missing.filter(n => !ids.has(String(n.id)))];
+                const ts = n => Number(String(n.id).replace(/\D/g, '')) || 0;
+                return addMissing ? next.slice().sort((x, y) => ts(y) - ts(x)) : next;
+            });
+            const added = addMissing ? missing.length : 0;
+            setTimeout(() => showToast((restored || added) ? ('Ripristinate: ' + restored + ' foto' + (added ? ', ' + added + ' schede aggiunte' : '') + '. Si sincronizzano con il cloud.') : 'Niente da ripristinare in questo file.'), 300);
         } catch (e) { showToast('File non valido: scegli la copia locale .json.'); }
     };
     const [journalKind, setJournalKind] = React.useState('tea');
@@ -10468,15 +10482,15 @@ return R('div',{className:'favourites-backdrop',onClick:()=>setFavouritesOpen(fa
                     React.createElement("p", { className: "archive-disclaimer" }, "📷 Con la sincronizzazione attiva, entrambi potete ritrovare le foto nel vostro archivio condiviso."))))));
 }
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-    navigator.serviceWorker.register('./sw.js').then(()=>navigator.serviceWorker.ready).then(reg=>{const warm=()=>{if(navigator.onLine&&navigator.connection?.saveData!==true)reg.active?.postMessage('warm-v112');};if(window.requestIdleCallback)requestIdleCallback(warm,{timeout:12000});else setTimeout(warm,8000);}).catch(() => { });
+    navigator.serviceWorker.register('./sw.js').then(()=>navigator.serviceWorker.ready).then(reg=>{const warm=()=>{if(navigator.onLine&&navigator.connection?.saveData!==true)reg.active?.postMessage('warm-v113');};if(window.requestIdleCallback)requestIdleCallback(warm,{timeout:12000});else setTimeout(warm,8000);}).catch(() => { });
 }
 const mount=document.getElementById('root');
 if(window.React && window.ReactDOM && location.hash!=='#offline'){
     class Japan105Boundary extends React.Component {
-      constructor(props){super(props);this.state={failed:false};}
-      static getDerivedStateFromError(){return {failed:true};}
+      constructor(props){super(props);this.state={failed:false,msg:''};}
+      static getDerivedStateFromError(e){return {failed:true,msg:String((e&&e.message)||e||'').slice(0,300)};}
       componentDidCatch(error){console.error('Japan startup/render error',error);}
-      render(){return this.state.failed?React.createElement('main',{className:'offline-trip'},React.createElement('h1',null,'Japan 2026 · Avvio non riuscito'),React.createElement('p',null,'I dati salvati non sono stati cancellati. Riprova o consulta l’itinerario offline.'),React.createElement('button',{onClick:()=>location.reload()},'Riprova'),React.createElement('button',{onClick:()=>{location.hash='offline';location.reload();}},'Itinerario offline')):this.props.children;}
+      render(){return this.state.failed?React.createElement('main',{className:'offline-trip'},React.createElement('h1',null,'Japan 2026 · Avvio non riuscito'),React.createElement('p',null,'I dati salvati non sono stati cancellati. Riprova o consulta l’itinerario offline.'),React.createElement('pre',{style:{whiteSpace:'pre-wrap',fontSize:'12px'}},'Dettaglio: '+this.state.msg),React.createElement('button',{onClick:()=>location.reload()},'Riprova'),React.createElement('button',{onClick:()=>{location.hash='offline';location.reload();}},'Itinerario offline')):this.props.children;}
     }
     ReactDOM.createRoot(mount).render(React.createElement(Japan105Boundary,null,React.createElement(App,null)));
 }else{
